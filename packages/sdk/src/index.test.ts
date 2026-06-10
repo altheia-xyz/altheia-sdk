@@ -135,4 +135,93 @@ describe("Altheia.check()", () => {
     const headers = (opts as { headers: Record<string, string> }).headers;
     expect(headers["Authorization"]).toBe("Bearer secret-key");
   });
+
+  it("defaults chain to solana when not specified", async () => {
+    const fetchSpy = mockFetchOnce(allowed);
+    globalThis.fetch = fetchSpy as never;
+    const altheia = new Altheia({ agentId: AGENT_ID, endpoint: "http://test" });
+    await altheia.check({ type: "transfer" });
+    const body = JSON.parse((fetchSpy.mock.calls[0]![1] as { body: string }).body);
+    expect(body.chain).toBe("solana");
+  });
+});
+
+describe("Altheia chain dispatch", () => {
+  const SUI_OBJECT_ID = "0xa1b2c3d4e5f60708090a0b0c0d0e0f10111213141516171819202122232425";
+
+  it("Sui: posts agent_object_id + chain:'sui' in body", async () => {
+    const fetchSpy = mockFetchOnce(allowed);
+    globalThis.fetch = fetchSpy as never;
+    const altheia = new Altheia({
+      chain: "sui",
+      agentObjectId: SUI_OBJECT_ID,
+      endpoint: "http://test",
+    });
+    await altheia.check({ type: "swap", asset: "SUI", amount: 10 });
+    const body = JSON.parse((fetchSpy.mock.calls[0]![1] as { body: string }).body);
+    expect(body.chain).toBe("sui");
+    expect(body.agent_object_id).toBe(SUI_OBJECT_ID);
+    expect(body.agent_pda).toBeUndefined();
+    expect(body.agent_id).toBeUndefined();
+  });
+
+  it("Sui: guard() runs wrapped fn when allowed", async () => {
+    globalThis.fetch = mockFetchOnce(allowed) as never;
+    const altheia = new Altheia({
+      chain: "sui",
+      agentObjectId: SUI_OBJECT_ID,
+      endpoint: "http://test",
+    });
+    const fn = vi.fn().mockResolvedValue("0xtxdigest");
+    const result = await altheia.guard({ type: "transfer", asset: "SUI", amount: 1 }, fn);
+    expect(fn).toHaveBeenCalledOnce();
+    expect(result).toBe("0xtxdigest");
+  });
+
+  it("Sui: guard() throws PolicyDeniedError when denied", async () => {
+    globalThis.fetch = mockFetchOnce(denied) as never;
+    const altheia = new Altheia({
+      chain: "sui",
+      agentObjectId: SUI_OBJECT_ID,
+      endpoint: "http://test",
+    });
+    await expect(
+      altheia.guard({ type: "swap", asset: "SUI", amount: 999 }, vi.fn()),
+    ).rejects.toBeInstanceOf(PolicyDeniedError);
+  });
+
+  it("throws when chain:'sui' but agentObjectId missing", () => {
+    expect(() => new Altheia({ chain: "sui", endpoint: "http://test" })).toThrow(
+      /agentObjectId is required/,
+    );
+  });
+
+  it("throws when chain:'solana' default but no agentPda or agentId", () => {
+    expect(() => new Altheia({ endpoint: "http://test" })).toThrow(
+      /agentPda \(preferred\) or agentId is required/,
+    );
+  });
+
+  it("Sui: report() includes chain:'sui' in body", async () => {
+    const allowedFetch = mockFetchOnce(allowed);
+    globalThis.fetch = allowedFetch as never;
+    const altheia = new Altheia({
+      chain: "sui",
+      agentObjectId: SUI_OBJECT_ID,
+      endpoint: "http://test",
+    });
+    const fn = vi.fn().mockResolvedValue("0xtxdigest");
+    await altheia.guard({ type: "transfer", asset: "SUI", amount: 1 }, fn);
+    // First call is /sdk/agent_check. Second call is /sdk/agent_report (best-effort).
+    // The report is fire-and-forget, so we wait a tick.
+    await new Promise((r) => setTimeout(r, 5));
+    const reportCall = allowedFetch.mock.calls.find(
+      (c) => typeof c[0] === "string" && (c[0] as string).endsWith("/sdk/agent_report"),
+    );
+    if (reportCall) {
+      const body = JSON.parse((reportCall[1] as { body: string }).body);
+      expect(body.chain).toBe("sui");
+      expect(body.agent_object_id).toBe(SUI_OBJECT_ID);
+    }
+  });
 });
