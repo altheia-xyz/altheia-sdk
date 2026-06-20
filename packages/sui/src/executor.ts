@@ -1,0 +1,35 @@
+import type { SuiClient, SuiTransactionBlockResponse } from "@mysten/sui/client";
+import type { Signer } from "@mysten/sui/cryptography";
+import type { Transaction } from "@mysten/sui/transactions";
+
+/**
+ * Signs + submits a built PTB and returns the response. Pluggable so the same
+ * SDK works in Node (keypair) and the browser (dapp-kit's signAndExecute).
+ */
+export type Executor = (tx: Transaction) => Promise<SuiTransactionBlockResponse>;
+
+/** Node/agent executor from a keypair. */
+export function keypairExecutor(client: SuiClient, signer: Signer): Executor {
+  return (tx) =>
+    client.signAndExecuteTransaction({
+      signer,
+      transaction: tx,
+      options: { showEffects: true, showObjectChanges: true, showEvents: true },
+    });
+}
+
+/** Throw on a failed tx; return the response on success. */
+export function assertOk(res: SuiTransactionBlockResponse): SuiTransactionBlockResponse {
+  if (res.effects?.status.status !== "success") {
+    throw new Error(res.effects?.status.error ?? "transaction failed");
+  }
+  return res;
+}
+
+/** First created object whose type contains `needle`. */
+export function createdId(res: SuiTransactionBlockResponse, needle: string): string {
+  for (const c of res.objectChanges ?? []) {
+    if (c.type === "created" && (c.objectType ?? "").includes(needle)) return c.objectId;
+  }
+  throw new Error(`no created object matching ${needle}`);
+}
