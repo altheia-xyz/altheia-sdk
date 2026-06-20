@@ -39,7 +39,7 @@ export type AuditEvent = { type: string; txDigest: string; timestampMs: string |
  */
 export async function readAuditLog(client: SuiClient, corePkg: string, limit = 50): Promise<AuditEvent[]> {
   const res = await client.queryEvents({
-    query: { MoveModule: { package: corePkg, module: "audit" } },
+    query: { MoveEventModule: { package: corePkg, module: "audit" } },
     limit,
     order: "descending",
   });

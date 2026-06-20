@@ -8,14 +8,18 @@ import type { Transaction } from "@mysten/sui/transactions";
  */
 export type Executor = (tx: Transaction) => Promise<SuiTransactionBlockResponse>;
 
-/** Node/agent executor from a keypair. */
+/** Node/agent executor from a keypair. Waits for finality so sequential txs
+ * from the same signer don't race on stale gas/object versions. */
 export function keypairExecutor(client: SuiClient, signer: Signer): Executor {
-  return (tx) =>
-    client.signAndExecuteTransaction({
+  return async (tx) => {
+    const res = await client.signAndExecuteTransaction({
       signer,
       transaction: tx,
       options: { showEffects: true, showObjectChanges: true, showEvents: true },
     });
+    await client.waitForTransaction({ digest: res.digest });
+    return res;
+  };
 }
 
 /** Throw on a failed tx; return the response on success. */
