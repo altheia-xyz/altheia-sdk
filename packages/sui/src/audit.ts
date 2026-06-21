@@ -50,12 +50,17 @@ export async function guardedSubmit(
   const dry = await client.devInspectTransactionBlock({ sender, transactionBlock: tx });
   const r = dryRunResult(dry as { effects?: { status?: { status?: string; error?: string } } });
   if (!r.ok) {
-    await postSuiAudit(audit.baseUrl, audit.token, {
-      agent_id: audit.agent_id, decision: "denied", event_type: "action_denied",
-      action_type: audit.action_type, amount: audit.amount, asset: audit.asset,
-      reason_code: r.abort?.reason_code ?? null, reason_detail: r.abort?.message ?? null,
-    }).catch(() => { /* never block trading on an audit-post failure */ });
-    return { ok: false, reason_code: r.abort?.reason_code };
+    // Only a POLICY abort is a denial worth logging; other dry-run failures
+    // (DeepBook liquidity, gas) are not policy decisions — surface, don't record.
+    if (r.abort) {
+      await postSuiAudit(audit.baseUrl, audit.token, {
+        agent_id: audit.agent_id, decision: "denied", event_type: "action_denied",
+        action_type: audit.action_type, amount: audit.amount, asset: audit.asset,
+        reason_code: r.abort.reason_code, reason_detail: r.abort.message,
+      }).catch(() => { /* never block trading on an audit-post failure */ });
+      return { ok: false, reason_code: r.abort.reason_code };
+    }
+    return { ok: false };
   }
   const res = await exec(tx);
   return { ok: true, digest: res.digest };
