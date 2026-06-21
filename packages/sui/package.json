@@ -28,7 +28,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@mysten/sui": "^1.18.0"
+    "@mysten/sui": "^2.19.0"
   },
   "devDependencies": {
     "tsup": "^8.3.0",

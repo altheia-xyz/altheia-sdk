@@ -1,4 +1,4 @@
-import type { SuiClient } from "@mysten/sui/client";
+import type { SuiJsonRpcClient } from "@mysten/sui/jsonRpc";
 import { SuiRefs } from "./config.js";
 import { SuiPolicyConfig, SUI_ACTIONS } from "./policy.js";
 import * as b from "./builders.js";
@@ -14,7 +14,7 @@ export type ActionResult = { digest: string };
  */
 export class AltheiaSui {
   constructor(
-    private readonly client: SuiClient,
+    private readonly client: SuiJsonRpcClient,
     private readonly refs: SuiRefs,
     private readonly exec: Executor,
   ) {}

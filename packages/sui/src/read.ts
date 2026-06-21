@@ -1,4 +1,4 @@
-import type { SuiClient } from "@mysten/sui/client";
+import type { SuiJsonRpcClient } from "@mysten/sui/jsonRpc";
 
 /** On-chain policy snapshot (budget + scope + state). */
 export type PolicySnapshot = {
@@ -14,7 +14,7 @@ export type PolicySnapshot = {
 };
 
 /** Read the Policy shared object and surface the budget/scope/state fields. */
-export async function readPolicy(client: SuiClient, policyId: string): Promise<PolicySnapshot> {
+export async function readPolicy(client: SuiJsonRpcClient, policyId: string): Promise<PolicySnapshot> {
   const o = await client.getObject({ id: policyId, options: { showContent: true } });
   const f = (o.data?.content as any)?.fields ?? {};
   const decode = (v: any): string => (Array.isArray(v) ? new TextDecoder().decode(Uint8Array.from(v)) : String(v));
@@ -37,7 +37,7 @@ export type AuditEvent = { type: string; txDigest: string; timestampMs: string |
  * The on-chain activity log: altheia audit events emitted by `corePkg`
  * (AllowedAction / WithdrawalAttested / PolicyRevoked / PolicyUpdated).
  */
-export async function readAuditLog(client: SuiClient, corePkg: string, limit = 50): Promise<AuditEvent[]> {
+export async function readAuditLog(client: SuiJsonRpcClient, corePkg: string, limit = 50): Promise<AuditEvent[]> {
   const res = await client.queryEvents({
     query: { MoveEventModule: { package: corePkg, module: "audit" } },
     limit,

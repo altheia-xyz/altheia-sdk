@@ -6,7 +6,7 @@
  *
  * Run: OWNER_PRIVKEY=suiprivkey1... npx tsx examples/e2e-testnet.ts
  */
-import { SuiClient, getFullnodeUrl } from "@mysten/sui/client";
+import { SuiJsonRpcClient, getJsonRpcFullnodeUrl } from "@mysten/sui/jsonRpc";
 import { Transaction } from "@mysten/sui/transactions";
 import { Ed25519Keypair } from "@mysten/sui/keypairs/ed25519";
 import { decodeSuiPrivateKey } from "@mysten/sui/cryptography";
@@ -26,7 +26,7 @@ const SUI = "0x2::sui::SUI";
 const log = (m: string) => console.log(`\n• ${m}`);
 
 async function main() {
-  const c = new SuiClient({ url: getFullnodeUrl("testnet") });
+  const c = new SuiJsonRpcClient({ url: getJsonRpcFullnodeUrl("testnet"), network: "testnet" });
   const owner = Ed25519Keypair.fromSecretKey(decodeSuiPrivateKey(process.env.OWNER_PRIVKEY!).secretKey);
   const ownerAddr = owner.getPublicKey().toSuiAddress();
   const ownerExec = keypairExecutor(c, owner);

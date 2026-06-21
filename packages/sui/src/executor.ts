@@ -1,4 +1,4 @@
-import type { SuiClient, SuiTransactionBlockResponse } from "@mysten/sui/client";
+import type { SuiJsonRpcClient, SuiTransactionBlockResponse } from "@mysten/sui/jsonRpc";
 import type { Signer } from "@mysten/sui/cryptography";
 import type { Transaction } from "@mysten/sui/transactions";
 
@@ -10,7 +10,7 @@ export type Executor = (tx: Transaction) => Promise<SuiTransactionBlockResponse>
 
 /** Node/agent executor from a keypair. Waits for finality so sequential txs
  * from the same signer don't race on stale gas/object versions. */
-export function keypairExecutor(client: SuiClient, signer: Signer): Executor {
+export function keypairExecutor(client: SuiJsonRpcClient, signer: Signer): Executor {
   return async (tx) => {
     const res = await client.signAndExecuteTransaction({
       signer,
