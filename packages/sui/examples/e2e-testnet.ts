@@ -26,6 +26,17 @@ const SUI = "0x2::sui::SUI";
 
 const log = (m: string) => console.log(`\n• ${m}`);
 
+/** Read the vault's balance of `deepType` from its dynamic fields (0 if absent). */
+async function vaultDeepBalance(c: SuiJsonRpcClient, vault: string, deepType: string): Promise<bigint> {
+  const key = deepType.replace(/^0x/, "").toLowerCase();
+  const dfs = await c.getDynamicFields({ parentId: vault });
+  const field = dfs.data.find((d) => String((d.name as { value?: unknown })?.value ?? "").toLowerCase() === key);
+  if (!field) return 0n;
+  const obj = await c.getObject({ id: field.objectId, options: { showContent: true } });
+  const value = ((obj.data?.content as { fields?: { value?: string } } | undefined)?.fields?.value) ?? 0;
+  return BigInt(value);
+}
+
 async function main() {
   const c = new SuiJsonRpcClient({ url: getJsonRpcFullnodeUrl("testnet"), network: "testnet" });
   const owner = Ed25519Keypair.fromSecretKey(decodeSuiPrivateKey(process.env.OWNER_PRIVKEY!).secretKey);
@@ -64,12 +75,18 @@ async function main() {
 
   // 2. agent BUYS: spend capped SUI, receive DEEP — DEEP settles INTO the vault.
   const buy = await asAgent.swap(500_000_000n);
-  log(`BUY (SUI->DEEP) settled ✓ ${buy.digest} — DEEP now held in the vault`);
+  log(`BUY (SUI->DEEP) settled ✓ ${buy.digest} — DEEP settles into the vault`);
 
-  // 3. agent SELLS the uncapped DEEP position back (round-trip). DEEP has no cap,
-  //    yet the sell is allowed because proceeds re-vault.
-  const sell = await asAgent.sellSwap(1_000_000n);
-  log(`SELL (DEEP->SUI) settled ✓ ${sell.digest} — uncapped position unwound`);
+  // 3. agent SELLS the uncapped DEEP position back (round-trip). Sell exactly
+  //    what the buy filled (testnet pool liquidity varies; a thin book can fill
+  //    0, in which case there's nothing to unwind).
+  const deepBal = await vaultDeepBalance(c, prov.vault, DEEP);
+  if (deepBal > 0n) {
+    const sell = await asAgent.sellSwap(deepBal);
+    log(`SELL (DEEP->SUI) settled ✓ ${sell.digest} — unwound ${deepBal} uncapped DEEP`);
+  } else {
+    log("BUY filled 0 DEEP (DeepBook SUI->DEEP book empty right now) — vault SUI intact, skipping sell");
+  }
 
   // 4. read the on-chain activity log
   const events = await readAuditLog(c, CORE, 6);
