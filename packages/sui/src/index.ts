@@ -6,3 +6,5 @@ export * from "./read.js";
 export * from "./errors.js";
 export * from "./dryrun.js";
 export * from "./client.js";
+
+export * from "./audit.js";
