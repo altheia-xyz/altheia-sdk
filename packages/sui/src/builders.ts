@@ -95,6 +95,21 @@ export function buildSwap(refs: SuiRefs, amount: bigint): Transaction {
   return tx;
 }
 
+/** Gated base->quote swap — sell/unwind a position; output settles INTO the vault. */
+export function buildSellSwap(refs: SuiRefs, amount: bigint): Transaction {
+  const tx = new Transaction();
+  tx.moveCall({
+    target: `${refs.adapterPkg}::deepbook_adapter::execute_swap_base_for_quote`,
+    typeArguments: [refs.baseType, refs.quoteType],
+    arguments: [
+      tx.object(refs.vault), tx.object(refs.cap), tx.object(refs.policy),
+      tx.object(refs.pool), tx.object(refs.registry),
+      tx.pure.u64(amount), tx.pure.address(refs.recipient), tx.object(CLOCK),
+    ],
+  });
+  return tx;
+}
+
 export type LimitParams = {
   clientOrderId: bigint; orderType: number; selfMatching: number;
   price: bigint; quantity: bigint; isBid: boolean; payWithDeep: boolean; expireTimestampMs: bigint;
@@ -132,22 +147,23 @@ export function buildCancelAll(refs: SuiRefs): Transaction {
 
 // === Owner lifecycle (owner-signed) ===
 
-/** vault::admin_revoke_policy<Quote> — instant kill. */
+/** vault::admin_revoke_policy — instant kill (vault is multi-asset, no type arg). */
 export function buildRevoke(refs: SuiRefs): Transaction {
   const tx = new Transaction();
   tx.moveCall({
     target: `${refs.corePkg}::vault::admin_revoke_policy`,
-    typeArguments: [refs.quoteType],
     arguments: [tx.object(refs.vault), tx.object(mustOwnerCap(refs)), tx.object(refs.policy), tx.object(CLOCK)],
   });
   return tx;
 }
 
-/** One owner-signed kill+drain: revoke + (cancel + BM withdraw if order-trading) + vault drain + sweep. */
+/** One owner-signed kill+drain: revoke + (cancel + BM withdraw if order-trading)
+ * + drain EVERY asset the multi-asset vault holds (budget quote + acquired base
+ * + deep fee) to the owner. */
 export function buildKillDrain(refs: SuiRefs, ownerAddr: string): Transaction {
   const tx = new Transaction();
   const ownerCap = mustOwnerCap(refs);
-  tx.moveCall({ target: `${refs.corePkg}::vault::admin_revoke_policy`, typeArguments: [refs.quoteType], arguments: [tx.object(refs.vault), tx.object(ownerCap), tx.object(refs.policy), tx.object(CLOCK)] });
+  tx.moveCall({ target: `${refs.corePkg}::vault::admin_revoke_policy`, arguments: [tx.object(refs.vault), tx.object(ownerCap), tx.object(refs.policy), tx.object(CLOCK)] });
   if (refs.balanceManager) {
     const proof = tx.moveCall({ target: `${refs.dbPkg}::balance_manager::generate_proof_as_owner`, arguments: [tx.object(refs.balanceManager)] });
     tx.moveCall({ target: `${refs.dbPkg}::pool::cancel_all_orders`, typeArguments: [refs.baseType, refs.quoteType], arguments: [tx.object(refs.pool), tx.object(refs.balanceManager), proof, tx.object(CLOCK)] });
@@ -156,8 +172,11 @@ export function buildKillDrain(refs: SuiRefs, ownerAddr: string): Transaction {
       tx.transferObjects([coin], tx.pure.address(ownerAddr));
     }
   }
-  const vaultCoin = tx.moveCall({ target: `${refs.corePkg}::vault::admin_withdraw_all`, typeArguments: [refs.quoteType], arguments: [tx.object(refs.vault), tx.object(ownerCap)] });
-  tx.transferObjects([vaultCoin], tx.pure.address(ownerAddr));
+  // Move can't iterate the vault's dynamic-field types, so drain each known type.
+  for (const t of [refs.quoteType, refs.baseType, refs.deepType]) {
+    const coin = tx.moveCall({ target: `${refs.corePkg}::vault::admin_withdraw_all`, typeArguments: [t], arguments: [tx.object(refs.vault), tx.object(ownerCap)] });
+    tx.transferObjects([coin], tx.pure.address(ownerAddr));
+  }
   return tx;
 }
 

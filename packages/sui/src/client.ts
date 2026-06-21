@@ -21,8 +21,13 @@ export class AltheiaSui {
   ) {}
 
   // --- agent actions (sign with the agent key) ---
+  /** Buy: spend quote (budget-capped), receive base — settles INTO the vault. */
   async swap(amount: bigint | number): Promise<ActionResult> {
     return { digest: assertOk(await this.exec(b.buildSwap(this.refs, BigInt(amount)))).digest };
+  }
+  /** Sell/unwind: spend base (a position asset), receive quote — settles INTO the vault. */
+  async sellSwap(amount: bigint | number): Promise<ActionResult> {
+    return { digest: assertOk(await this.exec(b.buildSellSwap(this.refs, BigInt(amount)))).digest };
   }
   async placeLimit(p: b.LimitParams): Promise<ActionResult> {
     return { digest: assertOk(await this.exec(b.buildPlaceLimit(this.refs, p))).digest };
@@ -35,6 +40,7 @@ export class AltheiaSui {
   async revoke(): Promise<ActionResult> {
     return { digest: assertOk(await this.exec(b.buildRevoke(this.refs))).digest };
   }
+  /** Revoke + drain every vault asset (quote + acquired base + deep) to the owner. */
   async killAndDrain(ownerAddr: string): Promise<ActionResult> {
     return { digest: assertOk(await this.exec(b.buildKillDrain(this.refs, ownerAddr))).digest };
   }
@@ -52,87 +58,65 @@ export class AltheiaSui {
 export type ProvisionResult = { vault: string; ownerCap: string; policy: string; cap: string };
 
 /**
- * One-call agent registration (owner-signed). Provisions the vault, funds it,
- * mints the policy (budget + scope + allowlist + expiry), sets per-action
- * params, and mints the AgentCap. Registry must already be deployed + the
- * adapter witness approved (a one-time altheia step, not per agent).
- */
-export async function provisionAgent(
-  ownerExec: Executor,
-  p: { corePkg: string; quoteType: string; agentAddr: string; fundAmount: bigint; cfg: SuiPolicyConfig },
-): Promise<ProvisionResult> {
-  const pv = assertOk(await ownerExec(b.buildProvisionVault(p.corePkg, p.quoteType)));
-  const vault = createdId(pv, "::vault::Vault");
-  const ownerCap = createdId(pv, "::vault::OwnerCap");
-
-  assertOk(await ownerExec(b.buildDeposit(p.corePkg, vault, p.quoteType, p.fundAmount)));
-
-  const mp = assertOk(await ownerExec(b.buildMintPolicy(p.corePkg, vault, ownerCap, p.quoteType, p.cfg)));
-  const policy = createdId(mp, "::policy::Policy");
-
-  if (p.cfg.swapMinRate != null) {
-    assertOk(await ownerExec(b.buildSetActionParams(p.corePkg, vault, ownerCap, p.quoteType, policy, SUI_ACTIONS.deepbookSwap, [p.cfg.swapMinRate])));
-  }
-  if (p.cfg.limitParams) {
-    assertOk(await ownerExec(b.buildSetActionParams(p.corePkg, vault, ownerCap, p.quoteType, policy, SUI_ACTIONS.deepbookLimitOrder, p.cfg.limitParams)));
-  }
-
-  const ac = assertOk(await ownerExec(b.buildMintAgentCap(p.corePkg, vault, ownerCap, p.quoteType, policy, p.cfg.agentId, p.agentAddr)));
-  const cap = createdId(ac, "::agent::AgentCap");
-
-  return { vault, ownerCap, policy, cap };
-}
-
-/**
- * One-PTB provisioning — a SINGLE owner signature. Requires the upgraded core
- * (the version exposing vault::provision_open / mint_policy_with_guard /
- * share_vault, which return objects by value). Composes
- * provision -> deposit -> mint_policy (+swap guard) -> mint_agent_cap -> share
- * in one transaction. The quote is funded by splitting the gas coin, so this
- * path is SUI-quote only for now (a non-SUI quote needs a coin input arg).
+ * One-PTB provisioning for the MULTI-ASSET core — a SINGLE owner signature.
+ * Composes: provision_open -> deposit -> mint_policy_open -> add_asset_cap (the
+ * funded budget asset) -> set swap value-guard -> mint_agent_cap -> share, plus
+ * an agent gas top-up. The vault holds many coin types; this funds + caps the
+ * one budget asset (`quoteType`). Assets the agent later acquires via swaps are
+ * uncapped positions it can sell back. SUI-quote only for now (the deposit is
+ * split from gas; a non-SUI budget needs a coin input).
  *
- * `corePkg` must be the UPGRADED package id (the version that introduced the
- * by-value functions), not the original type-origin id.
+ * `corePkg` must be the multi-asset core package id.
  */
-export async function provisionAgentSingle(
+export async function provisionAgentMulti(
   exec: Executor,
   p: { corePkg: string; quoteType: string; agentAddr: string; ownerAddr: string; fundAmount: bigint; agentGas: bigint; cfg: SuiPolicyConfig },
 ): Promise<ProvisionResult> {
   const tx = new Transaction();
   const agentId = Array.from(new TextEncoder().encode(p.cfg.agentId));
-  // split the vault deposit AND the agent's gas top-up from the gas coin, so
-  // the whole agent setup is one signature (SUI-quote only — non-SUI needs a
-  // separate coin input for the deposit).
   const split = tx.splitCoins(tx.gas, [tx.pure.u64(p.fundAmount), tx.pure.u64(p.agentGas)]);
   const coin = split[0]!;
   const gasCoin = split[1]!;
   tx.transferObjects([gasCoin], tx.pure.address(p.agentAddr));
-  const prov = tx.moveCall({ target: `${p.corePkg}::vault::provision_open`, typeArguments: [p.quoteType] });
+
+  const prov = tx.moveCall({ target: `${p.corePkg}::vault::provision_open` });
   const vault = prov[0]!;
   const owner = prov[1]!;
+
   tx.moveCall({ target: `${p.corePkg}::vault::deposit`, typeArguments: [p.quoteType], arguments: [vault, coin] });
+
   const policy = tx.moveCall({
-    target: `${p.corePkg}::vault::mint_policy_with_guard`,
-    typeArguments: [p.quoteType],
+    target: `${p.corePkg}::vault::mint_policy_open`,
     arguments: [
       vault,
       owner,
       tx.pure.vector("u8", agentId),
-      tx.pure.u64(p.cfg.perTxCap ?? 0n),
-      tx.pure.u64(p.cfg.perDayCap),
       tx.pure.vector("address", p.cfg.allowedPackages),
       tx.pure.vector("u8", p.cfg.allowedActions),
       tx.pure.u64(p.cfg.expiresAtMs),
-      tx.pure.u64(p.cfg.swapMinRate ?? 0n),
-      tx.object(CLOCK),
     ],
   });
+
+  // cap the funded budget asset
+  tx.moveCall({
+    target: `${p.corePkg}::vault::add_asset_cap`,
+    typeArguments: [p.quoteType],
+    arguments: [vault, owner, policy, tx.pure.u64(p.cfg.perTxCap ?? 0n), tx.pure.u64(p.cfg.perDayCap), tx.object(CLOCK)],
+  });
+
+  // swap value-guard (action_params[deepbook_swap] = [min_rate])
+  if (p.cfg.swapMinRate != null) {
+    tx.moveCall({
+      target: `${p.corePkg}::vault::admin_set_action_params`,
+      arguments: [vault, owner, policy, tx.pure.u8(SUI_ACTIONS.deepbookSwap), tx.pure.vector("u64", [p.cfg.swapMinRate]), tx.object(CLOCK)],
+    });
+  }
+
   tx.moveCall({
     target: `${p.corePkg}::vault::mint_agent_cap_for`,
-    typeArguments: [p.quoteType],
     arguments: [vault, owner, policy, tx.pure.vector("u8", agentId), tx.pure.address(p.agentAddr)],
   });
-  tx.moveCall({ target: `${p.corePkg}::vault::share_vault`, typeArguments: [p.quoteType], arguments: [vault] });
+  tx.moveCall({ target: `${p.corePkg}::vault::share_vault`, arguments: [vault] });
   tx.moveCall({ target: `${p.corePkg}::policy::share`, arguments: [policy] });
   tx.transferObjects([owner], tx.pure.address(p.ownerAddr));
 

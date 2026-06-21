@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { buildSwap, buildKillDrain, buildPlaceLimit } from "./builders.js";
-import { provisionAgent } from "./client.js";
+import { buildSwap, buildSellSwap, buildKillDrain, buildPlaceLimit } from "./builders.js";
+import { provisionAgentMulti } from "./client.js";
 import { SUI_ACTIONS, type SuiPolicyConfig } from "./policy.js";
 import type { SuiRefs } from "./config.js";
 
@@ -19,11 +19,15 @@ describe("builders", () => {
     expect(s).toContain("execute_swap_quote_for_base");
     expect(s).toContain("deep::DEEP");
     expect(s).toContain("sui::SUI");
-    // exactly one command (no composer-wired primitives)
     expect(buildSwap(refs, 500n).getData().commands.length).toBe(1);
   });
 
-  it("kill+drain = revoke + admin_withdraw_all", () => {
+  it("sellSwap = execute_swap_base_for_quote (unwind)", () => {
+    const s = dump(buildSellSwap(refs, 100n));
+    expect(s).toContain("execute_swap_base_for_quote");
+  });
+
+  it("kill+drain = revoke + admin_withdraw_all over assets", () => {
     const s = dump(buildKillDrain(refs, "0x0e"));
     expect(s).toContain("admin_revoke_policy");
     expect(s).toContain("admin_withdraw_all");
@@ -34,30 +38,32 @@ describe("builders", () => {
   });
 });
 
-describe("provisionAgent", () => {
-  it("captures ids in order", async () => {
+describe("provisionAgentMulti", () => {
+  it("provisions in ONE PTB and captures ids", async () => {
     const calls: string[] = [];
-    const mk = (changes: any[]) => ({ digest: "d", effects: { status: { status: "success" } }, objectChanges: changes } as any);
-    let n = 0;
     const exec = async (tx: any) => {
       calls.push(JSON.stringify(tx.getData()));
-      const i = n++;
-      if (i === 0) return mk([
-        { type: "created", objectType: "0xc0de::vault::Vault<0x2::sui::SUI>", objectId: "0xfa17" },
-        { type: "created", objectType: "0xc0de::vault::OwnerCap", objectId: "0x0e" },
-      ]);
-      if (i === 2) return mk([{ type: "created", objectType: "0xc0de::policy::Policy", objectId: "0xb01c" }]);
-      if (i === 4) return mk([{ type: "created", objectType: "0xc0de::agent::AgentCap", objectId: "0xcab" }]);
-      return mk([]);
+      return {
+        digest: "d",
+        effects: { status: { status: "success" } },
+        objectChanges: [
+          { type: "created", objectType: "0xc0de::vault::Vault", objectId: "0xfa17" },
+          { type: "created", objectType: "0xc0de::vault::OwnerCap", objectId: "0x0e" },
+          { type: "created", objectType: "0xc0de::policy::Policy", objectId: "0xb01c" },
+          { type: "created", objectType: "0xc0de::agent::AgentCap", objectId: "0xcab" },
+        ],
+      } as any;
     };
     const cfg: SuiPolicyConfig = {
-      agentId: "a1", perDayCap: 1000n, allowedPackages: ["0x9001"],
+      agentId: "a1", perDayCap: 1000n, perTxCap: 100n, allowedPackages: ["0x9001"],
       allowedActions: [SUI_ACTIONS.deepbookSwap], expiresAtMs: 9_999n, swapMinRate: 15_000_000n,
     };
-    const out = await provisionAgent(exec, { corePkg: "0xc0de", quoteType: "0x2::sui::SUI", agentAddr: "0xa9e7", fundAmount: 600n, cfg });
+    const out = await provisionAgentMulti(exec, { corePkg: "0xc0de", quoteType: "0x2::sui::SUI", agentAddr: "0xa9e7", ownerAddr: "0x5ec", fundAmount: 600n, agentGas: 100n, cfg });
     expect(out).toEqual({ vault: "0xfa17", ownerCap: "0x0e", policy: "0xb01c", cap: "0xcab" });
-    // pv, deposit, mintPolicy, setActionParams(swap), mintAgentCap = 5 calls
-    expect(calls.length).toBe(5);
-    expect(calls[3]).toContain("admin_set_action_params");
+    expect(calls.length).toBe(1); // single owner signature
+    expect(calls[0]).toContain("provision_open");
+    expect(calls[0]).toContain("mint_policy_open");
+    expect(calls[0]).toContain("add_asset_cap");
+    expect(calls[0]).toContain("admin_set_action_params");
   });
 });

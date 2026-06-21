@@ -1,27 +1,25 @@
 /**
- * Live SDK e2e against the deployed altheia testnet packages. Exercises the
- * published @altheia-xyz/sui surface end-to-end:
- *   provisionAgent (owner) -> swap (agent) -> readAuditLog -> revoke (owner)
- *   -> swap halts -> killAndDrain (owner).
+ * Live SDK e2e against the deployed MULTI-ASSET altheia testnet packages:
+ *   provisionAgentMulti (owner, 1 sig) -> swap buy (agent, DEEP settles into the
+ *   vault) -> sellSwap (agent, sell the uncapped DEEP position back) ->
+ *   readAuditLog -> revoke (owner) -> swap halts -> killAndDrain (owner, sweeps
+ *   SUI + DEEP).
  *
  * Run: OWNER_PRIVKEY=suiprivkey1... npx tsx examples/e2e-testnet.ts
  */
 import { SuiJsonRpcClient, getJsonRpcFullnodeUrl } from "@mysten/sui/jsonRpc";
-import { Transaction } from "@mysten/sui/transactions";
 import { Ed25519Keypair } from "@mysten/sui/keypairs/ed25519";
 import { decodeSuiPrivateKey } from "@mysten/sui/cryptography";
 import {
-  AltheiaSui, provisionAgentSingle, keypairExecutor, readAuditLog,
+  AltheiaSui, provisionAgentMulti, keypairExecutor, readAuditLog,
   SUI_ACTIONS, type SuiRefs, type SuiPolicyConfig,
 } from "../dist/index.js";
 
-// Original (type-origin) id — used for refs/types/events.
-const CORE = "0x49bebb9672a8a4ca8c26f5784f0357164148358b712661fb33e388ee41c8c74e";
-// Upgraded version exposing the single-PTB by-value fns (provision_open etc.).
-const CORE_LATEST = "0x840a70897c7e950627c045981a29e26790693bb469ffd782093b74b24589f8f3";
-const ADAPTER = "0xf6026a4f13724b9b6156951da0ac7322cf95feec61d4470107e728608dd55ab2";
+// Multi-asset deployment (fresh republish — one core id, no upgrade split).
+const CORE = "0x786dfa134ccb4d5144bacf0998b356aafdef0c99121d8a35ed237627d173d917";
+const ADAPTER = "0xac114631b134549c489b4f00ee693b1096a38027473202865bde52b7259ee8b7";
+const REGISTRY = "0xe057edccd17e284c7c1307c7d2b260c29d72d4594bed5f49785f91daa5760d12";
 const DB = "0x22be4cade64bf2d02412c7e8d0e8beea2f78828b948118d46735315409371a3c";
-const REGISTRY = "0x7eb576f49a744db62b117129f33cb15439d6f25ea3b83f74ba522aed7cc29111";
 const POOL = "0x48c95963e9eac37a316b7ae04a0deb761bcdcc2b67912374d6036e7f0e9bae9f";
 const DEEP = "0x36dbef866a1d62bf7328989a10fb2f07d769f4ee587c0de4a0a256e57e0a58a8::deep::DEEP";
 const SUI = "0x2::sui::SUI";
@@ -38,11 +36,11 @@ async function main() {
   const agentAddr = agent.getPublicKey().toSuiAddress();
   log(`owner ${ownerAddr.slice(0, 10)} | agent ${agentAddr.slice(0, 10)}`);
 
-  // 1. provision in ONE owner signature: vault + deposit + policy (+swap guard)
-  //    + agent cap + agent gas, all composed in a single PTB against the
-  //    upgraded core. (Was 5-6 separate signatures via provisionAgent.)
+  // 1. provision in ONE owner signature: vault + deposit(SUI) + policy + cap(SUI)
+  //    + swap guard + agent cap + agent gas, one PTB. SUI is the capped budget
+  //    asset; DEEP acquired via swaps is an uncapped position.
   const cfg: SuiPolicyConfig = {
-    agentId: "agent-e2e-1",
+    agentId: "agent-ma-1",
     perDayCap: 2_000_000_000n,
     perTxCap: 600_000_000n,
     allowedPackages: [POOL],
@@ -50,8 +48,8 @@ async function main() {
     expiresAtMs: 4_102_444_800_000n,
     swapMinRate: 15_000_000n,
   };
-  const prov = await provisionAgentSingle(ownerExec, {
-    corePkg: CORE_LATEST, quoteType: SUI, agentAddr, ownerAddr,
+  const prov = await provisionAgentMulti(ownerExec, {
+    corePkg: CORE, quoteType: SUI, agentAddr, ownerAddr,
     fundAmount: 600_000_000n, agentGas: 100_000_000n, cfg,
   });
   log(`provisioned in ONE tx: vault ${prov.vault.slice(0, 10)} policy ${prov.policy.slice(0, 10)} cap ${prov.cap.slice(0, 10)}`);
@@ -64,19 +62,24 @@ async function main() {
   const asAgent = new AltheiaSui(c, refs, keypairExecutor(c, agent));
   const asOwner = new AltheiaSui(c, refs, ownerExec);
 
-  // 2. agent swaps (gated)
-  const swap = await asAgent.swap(500_000_000n);
-  log(`SWAP settled ✓ ${swap.digest}`);
+  // 2. agent BUYS: spend capped SUI, receive DEEP — DEEP settles INTO the vault.
+  const buy = await asAgent.swap(500_000_000n);
+  log(`BUY (SUI->DEEP) settled ✓ ${buy.digest} — DEEP now held in the vault`);
 
-  // 3. read the on-chain activity log
-  const events = await readAuditLog(c, CORE, 5);
+  // 3. agent SELLS the uncapped DEEP position back (round-trip). DEEP has no cap,
+  //    yet the sell is allowed because proceeds re-vault.
+  const sell = await asAgent.sellSwap(1_000_000n);
+  log(`SELL (DEEP->SUI) settled ✓ ${sell.digest} — uncapped position unwound`);
+
+  // 4. read the on-chain activity log
+  const events = await readAuditLog(c, CORE, 6);
   log(`audit log (latest ${events.length}): ${events.map((e) => e.type).join(", ")}`);
 
-  // 4. owner revokes
+  // 5. owner revokes
   const rev = await asOwner.revoke();
   log(`REVOKE ✓ ${rev.digest}`);
 
-  // 5. agent swap now halts
+  // 6. agent swap now halts
   try {
     await asAgent.swap(500_000_000n);
     log("UNEXPECTED: swap succeeded after revoke");
@@ -84,11 +87,11 @@ async function main() {
     log(`swap after revoke HALTED ✓ (${String((e as Error).message).slice(0, 60)}...)`);
   }
 
-  // 6. owner kill+drain
+  // 7. owner kill+drain — sweeps SUI + DEEP (both assets) back to the owner
   const drain = await asOwner.killAndDrain(ownerAddr);
-  log(`KILL+DRAIN ✓ ${drain.digest}`);
+  log(`KILL+DRAIN ✓ ${drain.digest} — SUI + DEEP swept to owner`);
 
-  console.log("\n=== e2e complete ===");
+  console.log("\n=== multi-asset e2e complete ===");
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });
