@@ -157,6 +157,46 @@ export function buildRevoke(refs: SuiRefs): Transaction {
   return tx;
 }
 
+/** vault::admin_pause_policy — freeze the agent without revoking. */
+export function buildPause(refs: SuiRefs): Transaction {
+  const tx = new Transaction();
+  tx.moveCall({
+    target: `${refs.corePkg}::vault::admin_pause_policy`,
+    arguments: [tx.object(refs.vault), tx.object(mustOwnerCap(refs)), tx.object(refs.policy), tx.object(CLOCK)],
+  });
+  return tx;
+}
+
+/** vault::admin_unpause_policy — resume a paused agent. */
+export function buildUnpause(refs: SuiRefs): Transaction {
+  const tx = new Transaction();
+  tx.moveCall({
+    target: `${refs.corePkg}::vault::admin_unpause_policy`,
+    arguments: [tx.object(refs.vault), tx.object(mustOwnerCap(refs)), tx.object(refs.policy), tx.object(CLOCK)],
+  });
+  return tx;
+}
+
+/** vault::admin_set_actions — replace the allowed-action set (vector<u8>). */
+export function buildSetActions(refs: SuiRefs, actionIds: number[]): Transaction {
+  const tx = new Transaction();
+  tx.moveCall({
+    target: `${refs.corePkg}::vault::admin_set_actions`,
+    arguments: [tx.object(refs.vault), tx.object(mustOwnerCap(refs)), tx.object(refs.policy), tx.pure.vector("u8", actionIds), tx.object(CLOCK)],
+  });
+  return tx;
+}
+
+/** vault::admin_set_value_guard — global swap price-band (max slippage bps + base scalar). */
+export function buildSetValueGuard(refs: SuiRefs, maxSlippageBps: number, baseScalar: number): Transaction {
+  const tx = new Transaction();
+  tx.moveCall({
+    target: `${refs.corePkg}::vault::admin_set_value_guard`,
+    arguments: [tx.object(refs.vault), tx.object(mustOwnerCap(refs)), tx.object(refs.policy), tx.pure.u64(maxSlippageBps), tx.pure.u64(baseScalar), tx.object(CLOCK)],
+  });
+  return tx;
+}
+
 /** One owner-signed kill+drain: revoke + (cancel + BM withdraw if order-trading)
  * + drain EVERY asset the multi-asset vault holds (budget quote + acquired base
  * + deep fee) to the owner. */

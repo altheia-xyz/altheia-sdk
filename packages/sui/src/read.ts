@@ -31,6 +31,25 @@ export async function readPolicy(client: SuiJsonRpcClient, policyId: string): Pr
   };
 }
 
+/**
+ * Every coin balance the multi-asset vault holds. Balances live in dynamic
+ * fields (TypeName -> Balance<T>); enumerate them and read each amount. Returns
+ * [] if the vault has no assets or the fields are unreadable.
+ */
+export async function vaultBalances(client: SuiJsonRpcClient, vaultId: string): Promise<{ coinType: string; amount: string }[]> {
+  const dfs = await client.getDynamicFields({ parentId: vaultId });
+  const out: { coinType: string; amount: string }[] = [];
+  for (const d of dfs.data) {
+    const coinType = String((d.name as { value?: unknown })?.value ?? "");
+    if (!coinType) continue;
+    const obj = await client.getObject({ id: d.objectId, options: { showContent: true } });
+    const value = (obj.data?.content as { fields?: { value?: string } } | undefined)?.fields?.value;
+    if (value == null) continue;
+    out.push({ coinType, amount: String(value) });
+  }
+  return out;
+}
+
 export type AuditEvent = { type: string; txDigest: string; timestampMs: string | null; data: unknown };
 
 /**

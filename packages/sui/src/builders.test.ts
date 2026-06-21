@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildSwap, buildSellSwap, buildKillDrain, buildPlaceLimit } from "./builders.js";
+import { buildSwap, buildSellSwap, buildKillDrain, buildPlaceLimit, buildPause, buildUnpause, buildSetActions, buildSetValueGuard } from "./builders.js";
 import { provisionAgentMulti } from "./client.js";
 import { SUI_ACTIONS, type SuiPolicyConfig } from "./policy.js";
 import type { SuiRefs } from "./config.js";
@@ -31,6 +31,22 @@ describe("builders", () => {
     const s = dump(buildKillDrain(refs, "0x0e"));
     expect(s).toContain("admin_revoke_policy");
     expect(s).toContain("admin_withdraw_all");
+  });
+
+  it("pause = admin_pause_policy call", () => {
+    expect(dump(buildPause(refs))).toContain("admin_pause_policy");
+  });
+
+  it("unpause = admin_unpause_policy call", () => {
+    expect(dump(buildUnpause(refs))).toContain("admin_unpause_policy");
+  });
+
+  it("setActions = admin_set_actions call", () => {
+    expect(dump(buildSetActions(refs, [0, 1]))).toContain("admin_set_actions");
+  });
+
+  it("setValueGuard = admin_set_value_guard call", () => {
+    expect(dump(buildSetValueGuard(refs, 100, 1_000_000))).toContain("admin_set_value_guard");
   });
 
   it("placeLimit requires tradingAccount + balanceManager", () => {
