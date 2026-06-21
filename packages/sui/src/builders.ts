@@ -200,7 +200,13 @@ export function buildSetValueGuard(refs: SuiRefs, maxSlippageBps: number, baseSc
 /** One owner-signed kill+drain: revoke + (cancel + BM withdraw if order-trading)
  * + drain EVERY asset the multi-asset vault holds (budget quote + acquired base
  * + deep fee) to the owner. */
-export function buildKillDrain(refs: SuiRefs, ownerAddr: string): Transaction {
+/**
+ * Revoke + sweep the vault to the owner. `coinTypes` should be the types the
+ * vault ACTUALLY holds (from vaultBalances) — draining a type with no balance
+ * field aborts (vault::take_balance EInsufficientBalance). Falls back to the
+ * known quote/base/deep set if not given (for vaults known to hold all three).
+ */
+export function buildKillDrain(refs: SuiRefs, ownerAddr: string, coinTypes?: string[]): Transaction {
   const tx = new Transaction();
   const ownerCap = mustOwnerCap(refs);
   tx.moveCall({ target: `${refs.corePkg}::vault::admin_revoke_policy`, arguments: [tx.object(refs.vault), tx.object(ownerCap), tx.object(refs.policy), tx.object(CLOCK)] });
@@ -212,8 +218,9 @@ export function buildKillDrain(refs: SuiRefs, ownerAddr: string): Transaction {
       tx.transferObjects([coin], tx.pure.address(ownerAddr));
     }
   }
-  // Move can't iterate the vault's dynamic-field types, so drain each known type.
-  for (const t of [refs.quoteType, refs.baseType, refs.deepType]) {
+  // Drain only the held types (Move can't iterate dynamic-field types).
+  const types = coinTypes && coinTypes.length ? coinTypes : [refs.quoteType, refs.baseType, refs.deepType];
+  for (const t of types) {
     const coin = tx.moveCall({ target: `${refs.corePkg}::vault::admin_withdraw_all`, typeArguments: [t], arguments: [tx.object(refs.vault), tx.object(ownerCap)] });
     tx.transferObjects([coin], tx.pure.address(ownerAddr));
   }
