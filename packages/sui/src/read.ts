@@ -40,7 +40,10 @@ export async function vaultBalances(client: SuiJsonRpcClient, vaultId: string): 
   const dfs = await client.getDynamicFields({ parentId: vaultId });
   const out: { coinType: string; amount: string }[] = [];
   for (const d of dfs.data) {
-    // The df key is a TypeName: name.value is either the type string or { name: "<type>" }.
+    // Only balance fields: the key is a TypeName, the value a Balance<T>.
+    const nameType = String((d.name as { type?: string })?.type ?? "");
+    if (!nameType.includes("type_name::TypeName")) continue;
+    // name.value is either the type string or { name: "<type>" }.
     const nv = (d.name as { value?: unknown })?.value;
     let coinType = typeof nv === "string" ? nv : ((nv as { name?: string })?.name ?? "");
     if (!coinType) continue;
