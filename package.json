@@ -1,7 +1,7 @@
 {
   "name": "altheia-sdk-monorepo",
   "version": "0.0.0",
-  "private": true,
+  "private": false,
   "license": "Apache-2.0",
   "description": "Altheia open-source TypeScript packages — SDK, MCP server, framework adapters, types.",
   "homepage": "https://altheia.xyz",
