@@ -70,7 +70,7 @@ export type ProvisionResult = { vault: string; ownerCap: string; policy: string;
  */
 export async function provisionAgentMulti(
   exec: Executor,
-  p: { corePkg: string; quoteType: string; agentAddr: string; ownerAddr: string; fundAmount: bigint; agentGas: bigint; cfg: SuiPolicyConfig },
+  p: { corePkg: string; quoteType: string; agentAddr: string; ownerAddr: string; fundAmount: bigint; agentGas: bigint; cfg: SuiPolicyConfig; extraCaps?: { coinType: string; perTxCap?: bigint; perDayCap: bigint }[] },
 ): Promise<ProvisionResult> {
   const tx = new Transaction();
   const agentId = Array.from(new TextEncoder().encode(p.cfg.agentId));
@@ -103,6 +103,16 @@ export async function provisionAgentMulti(
     typeArguments: [p.quoteType],
     arguments: [vault, owner, policy, tx.pure.u64(p.cfg.perTxCap ?? 0n), tx.pure.u64(p.cfg.perDayCap), tx.object(CLOCK)],
   });
+
+  // cap additional (unfunded) assets — the agent may hold/trade them up to these
+  // limits; they're funded later by deposits or acquired via swaps.
+  for (const ec of p.extraCaps ?? []) {
+    tx.moveCall({
+      target: `${p.corePkg}::vault::add_asset_cap`,
+      typeArguments: [ec.coinType],
+      arguments: [vault, owner, policy, tx.pure.u64(ec.perTxCap ?? 0n), tx.pure.u64(ec.perDayCap), tx.object(CLOCK)],
+    });
+  }
 
   // swap value-guard (action_params[deepbook_swap] = [min_rate])
   if (p.cfg.swapMinRate != null) {
