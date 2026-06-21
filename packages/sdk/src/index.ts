@@ -3,15 +3,16 @@
  *
  * Wrap your agent's actions with `altheia.guard()` and they're checked
  * against your operator policy (off-chain pre-flight via the Altheia
- * backend) AND enforced on-chain at the Swig session-key signing layer.
+ * backend) AND enforced on-chain by the configured substrate (Swig
+ * session-key on Solana; Move policy object + hot-potato receipt on Sui).
  *
  * Failure-mode contract (decision 2026-04-30):
  *   default `failureMode: "open"` — if the backend is unreachable, the SDK
- *   returns allowed and the agent proceeds. Swig's on-chain scope is the
- *   floor that catches over-cap actions regardless. Audit coverage is
- *   preserved by the backend's reconciliation cron + Helius webhook
- *   retries. Set `failureMode: "closed"` to harden if you want to halt
- *   on outage.
+ *   returns allowed and the agent proceeds. The substrate's on-chain
+ *   scope is the floor that catches over-cap actions regardless. Audit
+ *   coverage is preserved by the backend's reconciliation cron +
+ *   chain-specific event pollers (Helius for Solana, Sui RPC for Sui).
+ *   Set `failureMode: "closed"` to harden if you want to halt on outage.
  */
 
 import {
@@ -22,20 +23,30 @@ import {
   AltheiaConnectionError,
 } from "@altheia-xyz/types";
 
+export type Chain = "solana" | "sui";
+
 export interface AltheiaConfig {
   /**
-   * Canonical agent identifier — the AgentAccount PDA on the Identity Program.
-   * Solscan-linkable, on-chain, deterministic. **Preferred over agentId.**
-   *
-   * Either `agentPda` or the legacy `agentId` (DB UUID) must be provided. If
-   * both are set, `agentPda` wins.
+   * Which chain the agent transacts on. Defaults to `"solana"` for
+   * back-compat. Picks the substrate dispatch case server-side and
+   * controls which agent-ref field is required (see below).
+   */
+  chain?: Chain;
+  /**
+   * Solana: AgentAccount PDA on the Identity Program. Required when
+   * `chain === "solana"` unless `agentId` is supplied.
    */
   agentPda?: string;
   /**
-   * Legacy DB UUID. Kept for back-compat with code written before the
-   * PDA-as-identity migration. Prefer `agentPda` for new integrations.
+   * Solana legacy: DB UUID. Kept for back-compat with code written before
+   * the PDA-as-identity migration. Prefer `agentPda` for new Solana
+   * integrations.
    */
   agentId?: string;
+  /**
+   * Sui: AgentCap object ID. Required when `chain === "sui"`.
+   */
+  agentObjectId?: string;
   /**
    * apiKey issued at agent registration (Bearer header for /sdk/agent_check).
    * Required in production — without it, the route rejects with 401.
@@ -51,29 +62,39 @@ export interface AltheiaConfig {
   cacheTTL?: number;
 }
 
+type AgentRefField = "agent_pda" | "agent_id" | "agent_object_id";
+
 export class Altheia {
   private readonly endpoint: string;
   private readonly failureMode: "closed" | "open";
   private readonly timeoutMs: number;
-  // Resolved canonical identifier: PDA if provided, else fall back to UUID.
-  // Backend's /sdk/agent_check accepts both shapes; we send whichever the
-  // operator gave us.
+  // Resolved canonical identifier + which key the backend expects in the body.
+  // The shape varies by (chain, agentRefField) tuple; backend's /sdk/agent_check
+  // accepts all three.
+  private readonly chain: Chain;
   private readonly agentRef: string;
-  private readonly agentRefField: "agent_pda" | "agent_id";
+  private readonly agentRefField: AgentRefField;
 
   constructor(private readonly config: AltheiaConfig) {
     this.endpoint = stripTrailingSlash(config.endpoint ?? "https://api.altheia.xyz");
     this.failureMode = config.failureMode ?? "open";
     this.timeoutMs = config.timeoutMs ?? 1500;
+    this.chain = config.chain ?? "solana";
 
-    if (config.agentPda) {
+    if (this.chain === "sui") {
+      if (!config.agentObjectId) {
+        throw new Error("Altheia: agentObjectId is required when chain === 'sui'");
+      }
+      this.agentRef = config.agentObjectId;
+      this.agentRefField = "agent_object_id";
+    } else if (config.agentPda) {
       this.agentRef = config.agentPda;
       this.agentRefField = "agent_pda";
     } else if (config.agentId) {
       this.agentRef = config.agentId;
       this.agentRefField = "agent_id";
     } else {
-      throw new Error("Altheia: either agentPda (preferred) or agentId is required");
+      throw new Error("Altheia: either agentPda (preferred) or agentId is required for chain === 'solana'");
     }
   }
 
@@ -111,7 +132,7 @@ export class Altheia {
       const res = await this.fetchWithTimeout(`${this.endpoint}/sdk/agent_check`, {
         method: "POST",
         headers: this.headers(),
-        body: JSON.stringify({ [this.agentRefField]: this.agentRef, action }),
+        body: JSON.stringify({ [this.agentRefField]: this.agentRef, action, chain: this.chain }),
       });
       if (!res.ok) {
         return this.handleFailure(new AltheiaConnectionError(`backend returned ${res.status}`));
@@ -137,7 +158,7 @@ export class Altheia {
       await this.fetchWithTimeout(`${this.endpoint}/sdk/agent_report`, {
         method: "POST",
         headers: this.headers(),
-        body: JSON.stringify({ [this.agentRefField]: this.agentRef, ...event }),
+        body: JSON.stringify({ [this.agentRefField]: this.agentRef, chain: this.chain, ...event }),
       });
     } catch (err) {
       // best-effort; surface at warn level so users can see SDK-internal issues without crashing.
@@ -151,7 +172,7 @@ export class Altheia {
       await this.fetchWithTimeout(`${this.endpoint}/sdk/heartbeat`, {
         method: "POST",
         headers: this.headers(),
-        body: JSON.stringify({ [this.agentRefField]: this.agentRef, ...status }),
+        body: JSON.stringify({ [this.agentRefField]: this.agentRef, chain: this.chain, ...status }),
       });
     } catch (err) {
       console.warn("[altheia] ping() failed:", err instanceof Error ? err.message : err);

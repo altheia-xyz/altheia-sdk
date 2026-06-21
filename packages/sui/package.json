@@ -1,0 +1,38 @@
+{
+  "name": "@altheia-xyz/sui",
+  "version": "0.0.1",
+  "description": "AI agents you can fire — Altheia on Sui. Capped-budget, protocol-scoped, revocable agent wallets via Move policy objects + DeepBook adapter. PTB builders, the developer deploys nothing.",
+  "license": "Apache-2.0",
+  "homepage": "https://docs.altheia.xyz",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/altheia-xyz/altheia-sdk.git",
+    "directory": "packages/sui"
+  },
+  "keywords": ["sui", "move", "deepbook", "ai", "agent", "policy", "altheia", "ptb"],
+  "type": "module",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": ["dist", "README.md", "LICENSE"],
+  "scripts": {
+    "build": "tsup src/index.ts --format esm --dts --clean",
+    "dev": "tsup src/index.ts --format esm --dts --watch",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@mysten/sui": "^2.19.0"
+  },
+  "devDependencies": {
+    "tsup": "^8.3.0",
+    "typescript": "^5.6.0",
+    "vitest": "^2.1.0"
+  }
+}
