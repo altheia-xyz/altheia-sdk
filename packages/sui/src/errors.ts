@@ -13,14 +13,18 @@ const POLICY_ABORTS: Record<number, { reason_code: string; message: string }> = 
 };
 
 /**
- * Extract a policy MoveAbort from a thrown error or a devInspect failure status
- * string (e.g. "...MoveAbort... abort code: 4, in '0x786...::policy...'"). Only
- * aborts raised by the `policy` module are decoded; returns null otherwise.
+ * Extract a policy MoveAbort from a thrown error OR a devInspect failure status.
+ * Two formats occur:
+ *   - submitted tx / RPC:  "...MoveAbort... abort code: 4, in '0x786...::policy...'"
+ *   - devInspect dry-run:  "MoveAbort(MoveLocation { ... name: Identifier(\"policy\") ... }, 4) in command 0"
+ * Only aborts raised by the `policy` module are decoded; returns null otherwise.
  */
 export function decodePolicyAbort(err: unknown): { code: number; reason_code: string; message: string } | null {
   const s = err instanceof Error ? err.message : String(err);
-  if (!/::policy::/.test(s)) return null;
-  const m = /abort code:?\s*(\d+)/i.exec(s);
+  if (!/::policy::/.test(s) && !/Identifier\("policy"\)/.test(s)) return null;
+  const m =
+    /abort code:?\s*(\d+)/i.exec(s) ?? // submitted-tx / RPC format
+    /Identifier\("policy"\)[\s\S]*?\},\s*(\d+)\)/.exec(s); // devInspect MoveAbort format
   if (!m) return null;
   const code = Number(m[1]);
   const hit = POLICY_ABORTS[code];

@@ -1,6 +1,6 @@
 {
   "name": "@altheia-xyz/sui",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "description": "AI agents you can fire — Altheia on Sui. Capped-budget, protocol-scoped, revocable agent wallets via Move policy objects + DeepBook adapter. PTB builders, the developer deploys nothing.",
   "license": "Apache-2.0",
   "homepage": "https://docs.altheia.xyz",
