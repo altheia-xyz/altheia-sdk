@@ -58,6 +58,54 @@ export async function vaultBalances(client: SuiJsonRpcClient, vaultId: string): 
   return out;
 }
 
+/** A live, chain-read view of the multi-asset Policy object. */
+export type PolicyCap = { coinType: string; perTxCap: string; perDayCap: string; spentToday: string };
+export type PolicyObject = {
+  caps: PolicyCap[];
+  actions: number[];
+  allowedPackages: string[];
+  expiresAtMs: string;
+  revoked: boolean;
+  paused: boolean;
+};
+
+/**
+ * Read the live multi-asset Policy object straight from chain — the
+ * authoritative caps + allowed actions + state, no backend dependency.
+ * caps is a VecMap<TypeName, AssetCap>; allowed_actions a VecSet<u8> (or a plain
+ * vector). Both surface as `{ fields: { contents: [...] } }` in object content.
+ */
+export async function readPolicyObject(client: SuiJsonRpcClient, policyId: string): Promise<PolicyObject> {
+  const o = await client.getObject({ id: policyId, options: { showContent: true } });
+  const f = ((o.data?.content as { fields?: Record<string, unknown> } | undefined)?.fields) ?? {};
+  const inner = (v: unknown): Record<string, unknown> => ((v as { fields?: Record<string, unknown> })?.fields ?? (v as Record<string, unknown>) ?? {});
+  const contentsOf = (v: unknown): unknown[] => {
+    const c = (inner(v).contents ?? (v as { contents?: unknown[] })?.contents ?? (Array.isArray(v) ? v : []));
+    return Array.isArray(c) ? c : [];
+  };
+  const caps: PolicyCap[] = contentsOf(f.caps).map((e) => {
+    const ef = inner(e);
+    const keyName = String(inner(ef.key).name ?? (ef.key as { name?: string })?.name ?? ef.key ?? "");
+    const v = inner(ef.value);
+    return {
+      coinType: keyName.startsWith("0x") || keyName === "" ? keyName : `0x${keyName}`,
+      perTxCap: String(v.per_tx_cap ?? 0),
+      perDayCap: String(v.per_day_cap ?? 0),
+      spentToday: String(v.spent_today ?? 0),
+    };
+  });
+  const aa = f.allowed_actions;
+  const actions = (Array.isArray(aa) ? aa : contentsOf(aa)).map((n) => Number(n)).filter((n) => !Number.isNaN(n));
+  return {
+    caps,
+    actions,
+    allowedPackages: (f.allowed_packages as string[]) ?? [],
+    expiresAtMs: String(f.expires_at_ms ?? 0),
+    revoked: Boolean(f.revoked),
+    paused: Boolean(f.paused),
+  };
+}
+
 export type AuditEvent = { type: string; txDigest: string; timestampMs: string | null; data: unknown };
 
 /**
