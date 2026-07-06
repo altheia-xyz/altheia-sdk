@@ -1,67 +1,12 @@
 import { Transaction } from "@mysten/sui/transactions";
 import { SuiRefs, CLOCK, deepbookWitnessType } from "./config.js";
-import { SuiPolicyConfig } from "./policy.js";
 
-const bytes = (s: string) => Array.from(new TextEncoder().encode(s));
+// Owner provisioning is composed as a single PTB in client.ts::provisionAgentMulti
+// (provision_open -> mint_policy_open -> add_asset_cap -> admin_set_action_params
+// -> mint_agent_cap_for -> share_vault). The old per-call vault builders were
+// removed when the core moved to by-value policy + per-asset caps.
 
 // === Provisioning (owner-signed) ===
-
-/** vault::provision_vault<Quote> — creates the shared Vault + sends OwnerCap to sender. */
-export function buildProvisionVault(corePkg: string, quoteType: string): Transaction {
-  const tx = new Transaction();
-  tx.moveCall({ target: `${corePkg}::vault::provision_vault`, typeArguments: [quoteType], arguments: [] });
-  return tx;
-}
-
-/** vault::deposit<Quote> — fund the vault by splitting `amount` from gas. */
-export function buildDeposit(corePkg: string, vault: string, quoteType: string, amount: bigint): Transaction {
-  const tx = new Transaction();
-  const [c] = tx.splitCoins(tx.gas, [tx.pure.u64(amount)]);
-  tx.moveCall({ target: `${corePkg}::vault::deposit`, typeArguments: [quoteType], arguments: [tx.object(vault), c] });
-  return tx;
-}
-
-/** vault::mint_policy<Quote> — budget + scope + allowlist + expiry. Returns the policy id via effects. */
-export function buildMintPolicy(corePkg: string, vault: string, ownerCap: string, quoteType: string, cfg: SuiPolicyConfig): Transaction {
-  const tx = new Transaction();
-  tx.moveCall({
-    target: `${corePkg}::vault::mint_policy`,
-    typeArguments: [quoteType],
-    arguments: [
-      tx.object(vault), tx.object(ownerCap),
-      tx.pure.vector("u8", bytes(cfg.agentId)),
-      tx.pure.u64(cfg.perTxCap ?? 0n),
-      tx.pure.u64(cfg.perDayCap),
-      tx.pure.vector("address", cfg.allowedPackages),
-      tx.pure.vector("u8", cfg.allowedActions),
-      tx.pure.u64(cfg.expiresAtMs),
-      tx.object(CLOCK),
-    ],
-  });
-  return tx;
-}
-
-/** vault::admin_set_action_params<Quote> — per-action config (e.g. swap floor rate). */
-export function buildSetActionParams(corePkg: string, vault: string, ownerCap: string, quoteType: string, policy: string, action: number, params: bigint[]): Transaction {
-  const tx = new Transaction();
-  tx.moveCall({
-    target: `${corePkg}::vault::admin_set_action_params`,
-    typeArguments: [quoteType],
-    arguments: [tx.object(vault), tx.object(ownerCap), tx.object(policy), tx.pure.u8(action), tx.pure.vector("u64", params), tx.object(CLOCK)],
-  });
-  return tx;
-}
-
-/** vault::mint_agent_cap<Quote> — deliver the scoped AgentCap to the agent address. */
-export function buildMintAgentCap(corePkg: string, vault: string, ownerCap: string, quoteType: string, policyId: string, agentId: string, agentAddr: string): Transaction {
-  const tx = new Transaction();
-  tx.moveCall({
-    target: `${corePkg}::vault::mint_agent_cap`,
-    typeArguments: [quoteType],
-    arguments: [tx.object(vault), tx.object(ownerCap), tx.pure.id(policyId), tx.pure.vector("u8", bytes(agentId)), tx.pure.address(agentAddr)],
-  });
-  return tx;
-}
 
 /** registry::create — share an AdapterRegistry, send admin cap to sender. */
 export function buildCreateRegistry(corePkg: string, ownerAddr: string): Transaction {
@@ -104,6 +49,24 @@ export function buildSellSwap(refs: SuiRefs, amount: bigint): Transaction {
     arguments: [
       tx.object(refs.vault), tx.object(refs.cap), tx.object(refs.policy),
       tx.object(refs.pool), tx.object(refs.registry),
+      tx.pure.u64(amount), tx.pure.address(refs.recipient), tx.object(CLOCK),
+    ],
+  });
+  return tx;
+}
+
+/** Gated Cetus CLMM swap. "aToB" spends type A from the vault and receives B; "bToA" is the reverse. Output settles into the vault. */
+export function buildCetusSwap(refs: SuiRefs, amount: bigint, direction: "aToB" | "bToA"): Transaction {
+  if (!refs.cetusAdapterPkg || !refs.cetusGlobalConfig || !refs.cetusPool || !refs.cetusTypeA || !refs.cetusTypeB)
+    throw new Error("cetusSwap needs cetusAdapterPkg + cetusGlobalConfig + cetusPool + cetusTypeA + cetusTypeB refs");
+  const fn = direction === "aToB" ? "execute_swap_a_for_b" : "execute_swap_b_for_a";
+  const tx = new Transaction();
+  tx.moveCall({
+    target: `${refs.cetusAdapterPkg}::cetus_adapter::${fn}`,
+    typeArguments: [refs.cetusTypeA, refs.cetusTypeB],
+    arguments: [
+      tx.object(refs.vault), tx.object(refs.cap), tx.object(refs.policy),
+      tx.object(refs.cetusGlobalConfig), tx.object(refs.cetusPool), tx.object(refs.registry),
       tx.pure.u64(amount), tx.pure.address(refs.recipient), tx.object(CLOCK),
     ],
   });

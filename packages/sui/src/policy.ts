@@ -4,6 +4,7 @@ export const SUI_ACTIONS = {
   deepbookSwap: 1,
   deepbookLimitOrder: 2,
   deepbookCancel: 3,
+  cetusSwap: 4,
 } as const;
 export type SuiActionId = (typeof SUI_ACTIONS)[keyof typeof SUI_ACTIONS];
 

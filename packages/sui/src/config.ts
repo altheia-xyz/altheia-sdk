@@ -30,6 +30,16 @@ export type SuiRefs = {
   deepType: string;
   /** Where swap outputs + leftovers are swept (usually the owner wallet). */
   recipient: string;
+  /** altheia cetus adapter package id (CLMM venue). */
+  cetusAdapterPkg?: string;
+  /** Cetus GlobalConfig shared object. */
+  cetusGlobalConfig?: string;
+  /** Cetus CLMM Pool<A,B> shared object. */
+  cetusPool?: string;
+  /** Cetus pool type arg A. */
+  cetusTypeA?: string;
+  /** Cetus pool type arg B. */
+  cetusTypeB?: string;
 };
 
 export const CLOCK = "0x6";
