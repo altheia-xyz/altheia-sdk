@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildSwap, buildSellSwap, buildKillDrain, buildPlaceLimit, buildPause, buildUnpause, buildSetActions, buildSetValueGuard } from "./builders.js";
+import { buildSwap, buildSellSwap, buildKillDrain, buildPlaceLimit, buildPause, buildUnpause, buildSetActions, buildSetValueGuard, buildCetusSwap } from "./builders.js";
 import { provisionAgentMulti } from "./client.js";
 import { SUI_ACTIONS, type SuiPolicyConfig } from "./policy.js";
 import type { SuiRefs } from "./config.js";
@@ -51,6 +51,32 @@ describe("builders", () => {
 
   it("placeLimit requires tradingAccount + balanceManager", () => {
     expect(() => buildPlaceLimit(refs, { clientOrderId: 1n, orderType: 0, selfMatching: 0, price: 1n, quantity: 1n, isBid: true, payWithDeep: false, expireTimestampMs: 1n })).toThrow();
+  });
+});
+
+const cetusRefs: SuiRefs = {
+  ...refs,
+  cetusAdapterPkg: "0xce70", cetusGlobalConfig: "0xcf9", cetusPool: "0xc9001",
+  cetusTypeA: "0x2::sui::SUI", cetusTypeB: "0xd::usdc::USDC",
+};
+
+describe("cetus builders", () => {
+  it("cetusSwap aToB = single execute_swap_a_for_b with A,B type args", () => {
+    const tx = buildCetusSwap(cetusRefs, 500n, "aToB");
+    const s = dump(tx);
+    expect(s).toContain("cetus_adapter");
+    expect(s).toContain("execute_swap_a_for_b");
+    expect(s).toContain("sui::SUI");
+    expect(s).toContain("usdc::USDC");
+    expect(tx.getData().commands.length).toBe(1);
+  });
+
+  it("cetusSwap bToA = execute_swap_b_for_a", () => {
+    expect(dump(buildCetusSwap(cetusRefs, 500n, "bToA"))).toContain("execute_swap_b_for_a");
+  });
+
+  it("cetusSwap throws when cetus refs missing", () => {
+    expect(() => buildCetusSwap(refs, 500n, "aToB")).toThrow();
   });
 });
 

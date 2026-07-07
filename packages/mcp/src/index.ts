@@ -343,3 +343,6 @@ async function fetchAuditEventsRaw(
 
 export { Altheia, PolicyDeniedError } from "@altheia-xyz/sdk";
 export type { AltheiaConfig } from "@altheia-xyz/sdk";
+
+// Sui-native MCP server (on-chain status/preview/history + gated DeepBook/Cetus swaps).
+export * from "./sui.js";
